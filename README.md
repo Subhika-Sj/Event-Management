@@ -1,64 +1,25 @@
 # 🎟️ Event Management System
 
--A backend system for managing events end-to-end from creation
-and capacity control to registrations, ticketing, and automated
-notifications. Built with Java 17 + Spring Boot 3.5, PostgreSQL,
-and Redis. Handles real-world engineering challenges including
-concurrent seat reservation with row-level locking, waitlist
-promotion, JWT-based stateless authentication with token
-blacklisting, async email processing with retry queue, and
-role-based access control for Admin, Organiser, and Attendee.
+-A Java-based backend application built using Spring Boot to manage events, user registrations, ticket generation and attendee check-ins.
 
-## 🏗️ System Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        CLIENT (Swagger UI)                       │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │ HTTP Requests
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                     SECURITY LAYER                               │
-│   JwtAuthenticationFilter → SecurityConfig → Role Validation     │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                     CONTROLLER LAYER                             │
-│   AuthController │ EventController │ RegistrationController      │
-│   TicketController │ AdminController                             │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      SERVICE LAYER                               │
-│   AuthService │ EventService │ RegistrationService               │
-│   TicketService │ AdminService │ EmailService                    │
-└────────────┬──────────────────────────────────┬─────────────────┘
-             │                                  │
-             ▼                                  ▼
-┌────────────────────────┐        ┌─────────────────────────────┐
-│    REPOSITORY LAYER    │        │       ASYNC / SCHEDULED      │
-│  UserRepository        │        │  @Async Email Notifications  │
-│  EventRepository       │        │  @Scheduled 24hr Reminders   │
-│  RegistrationRepository│        │  Email Retry Queue (5 min)   │
-│  TicketRepository      │        └──────────────┬──────────────┘
-│  EmailRetryQueue       │                       │
-└────────────┬───────────┘                       │
-             │                                   │
-             ▼                                   ▼
-┌────────────────────────┐        ┌─────────────────────────────┐
-│      PostgreSQL         │        │           Redis              │
-│  users                 │        │  email:verify:{token} 15min  │
-│  events                │        │  password:reset:{token} 15min│
-│  registrations         │        │  refresh:{email} 7days       │
-│  tickets               │        │  blacklist:{token} 24hr      │
-│  team_registrations    │        └─────────────────────────────┘
-│  email_retry_queue     │
-└────────────────────────┘
-```
+## System Architecture
 
----
+Client (Swagger UI)
+       |
+Security Layer (JWT)
+       |
+Controller Layer
+       |
+Service Layer
+       |
+Repository Layer
+       |
+PostgreSQL Database
+
+Redis - Token Management
+Email Service - Notifications
+
 
 ## 🚀 Tech Stack
 
@@ -144,23 +105,6 @@ role-based access control for Admin, Organiser, and Attendee.
     }
 }
 ```
----
-
-## ⚙️ Non-Trivial Engineering Decisions
-
-| Decision | Why |
-|---|---|
-| **Row-level locking** on seat reservation | Naive save-check-save causes race conditions at scale. `SELECT FOR UPDATE` prevents overselling without distributed locks |
-| **Waitlist promotion inside cancellation transaction** | Ensures exactly one promotion per cancellation — no race condition |
-| **Redis for token storage** (email verify, password reset, refresh token, blacklist) | Automatic TTL expiry without scheduled cleanup jobs |
-| **Idempotent check-in** | Prevents double-scan errors at event entry without adding extra state |
-| **Async email with retry queue** | `@Async` keeps registration response fast. Failed emails log to DB table for scheduled reprocessor |
-| **Token blacklisting on logout** | Stateless JWT cannot be invalidated natively — Redis blacklist solves this cleanly |
-| **BCrypt password hashing** | Industry standard — salted, one-way hash |
-| **DTO pattern** | Entities never exposed directly in API responses — separates DB schema from API contract |
-| **Constructor injection** | Over field injection — allows final fields, easier unit testing, Spring recommended |
-| **Soft delete on events** | Historical data retained for analytics and reporting |
-
 ---
 
 ## 🗄️ Database Schema
@@ -276,128 +220,6 @@ Use the built-in **Swagger UI** at `/swagger-ui/index.html`
 5. Get my tickets → copy token
 6. Login as ORGANISER → check in attendee
 7. Login as ADMIN → view stats and revenue
-
----
-
-## 📁 Project Structure
-
-```
-src/main/java/com/eventmanager/eventmanagement/
-│
-├── config/
-│   ├── SecurityConfig.java         # Spring Security + JWT + CORS
-│   ├── SwaggerConfig.java          # OpenAPI + Bearer auth
-│   └── RequestLoggingConfig.java   # Request/Response logging filter
-│
-├── controller/
-│   ├── AuthController.java
-│   ├── EventController.java
-│   ├── RegistrationController.java
-│   ├── TicketController.java
-│   └── AdminController.java
-│
-├── service/
-│   ├── AuthService.java
-│   ├── EventService.java
-│   ├── RegistrationService.java    # Row locking + waitlist logic
-│   ├── TicketService.java
-│   ├── AdminService.java
-│   └── EmailService.java           # Async + Scheduled + Retry
-│
-├── entity/
-│   ├── User.java
-│   ├── Event.java
-│   ├── Registration.java
-│   ├── Ticket.java
-│   ├── TeamRegistration.java
-│   └── EmailRetryQueue.java
-│
-├── repository/
-│   ├── UserRepository.java
-│   ├── EventRepository.java        # Row lock query + search query
-│   ├── RegistrationRepository.java # Waitlist query
-│   ├── TicketRepository.java
-│   └── EmailRetryQueueRepository.java
-│
-├── dto/
-│   ├── auth/                       # RegisterRequest, LoginRequest, AuthResponse
-│   ├── event/                      # CreateEventRequest, EventResponse, PagedEventResponse
-│   ├── registration/               # RegistrationResponse
-│   ├── ticket/                     # TicketResponse
-│   └── admin/                      # EventStatsResponse, OrganiserRevenueResponse
-│
-├── security/
-│   ├── JwtService.java             # Token generation + validation
-│   ├── JwtAuthenticationFilter.java # Token extraction + blacklist check
-│   └── UserDetailsServiceImpl.java
-│
-└── exception/
-    ├── GlobalExceptionHandler.java  # @RestControllerAdvice
-    └── ErrorResponse.java
-```
-
----
-
-## 🔒 Security Flow
-
-```
-Request → JwtAuthenticationFilter
-              │
-              ├── No token? → Continue (public endpoints)
-              │
-              ├── Token blacklisted in Redis? → 401 Unauthorized
-              │
-              ├── Token valid? → Extract email → Load user
-              │
-              └── Set SecurityContext → Continue to Controller
-                          │
-                          └── @PreAuthorize("hasRole('X')") → 403 if wrong role
-```
-
----
-
-## 📧 Email Flow
-
-```
-Registration confirmed
-        │
-        ├── @Async sendEmail() called → returns immediately
-        │         │
-        │         ├── Success → email delivered
-        │         │
-        │         └── Failure → saved to email_retry_queue
-        │                           │
-        │                    @Scheduled every 5 mins
-        │                           │
-        │                    Retry up to 3 attempts
-        │                           │
-        │                    Mark FAILED after 3rd attempt
-        │
-        └── API response returned instantly (not waiting for email)
-```
-
----
-
-## 🎯 Concurrency Flow (Seat Reservation)
-
-```
-User A ──────────────────────────────────────────────────────┐
-User B ──────────────────────────┐                           │
-                                 ▼                           ▼
-                    findByIdWithLock(eventId)   findByIdWithLock(eventId)
-                    [PostgreSQL ROW LOCK]        [WAITS...]
-                                 │
-                    countConfirmed = 99 (1 seat left)
-                                 │
-                    confirmed < maxCapacity? YES
-                                 │
-                    Save CONFIRMED + generate ticket
-                                 │
-                    COMMIT → lock released ──────────────────▶ User B proceeds
-                                                              countConfirmed = 100
-                                                              confirmed < maxCapacity? NO
-                                                              Save WAITLISTED ✅
-```
 
 ---
 
